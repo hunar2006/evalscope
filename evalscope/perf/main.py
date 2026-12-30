@@ -18,7 +18,7 @@ from evalscope.utils.uri_utils import sanitize_endpoint
 from .arguments import Arguments, parse_args
 from .benchmark import run_benchmark
 from .multi_turn_benchmark import run_multi_turn_benchmark
-from .sla.sla_run import parse_sla_params, run_sla_auto_tune
+from .sla.sla_run import run_sla_auto_tune, validate_sla_params
 from .utils.db_util import get_output_path
 from .utils.handler import (
     PerfBenchmarkInterrupted,
@@ -192,8 +192,7 @@ def run_perf_benchmark(args):
 
         return run_agentx_benchmark(args, output_path)
 
-    if args.sla_auto_tune:
-        parse_sla_params(args.sla_params)  # reject bad criteria before anything is started
+    sla_params = validate_sla_params(args) if args.sla_auto_tune else None  # reject bad criteria before anything starts
 
     # Initialize visualizer
     init_visualizer(args)
@@ -205,7 +204,7 @@ def run_perf_benchmark(args):
         server.start()
 
     if args.sla_auto_tune:
-        results = run_sla_auto_tune(args, run_one_benchmark)
+        results = run_sla_auto_tune(args, run_one_benchmark, sla_params)
         _write_perf_html_report(output_path, results, args)
         return results
 

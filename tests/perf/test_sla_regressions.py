@@ -570,3 +570,59 @@ def test_sla_auto_tune_rejects_unknown_metric_before_starting_server() -> None:
                 run_perf_benchmark(args)
 
         threading.Thread.assert_not_called()
+
+
+def test_sla_auto_tune_rejects_incompatible_metric_before_starting_visualizer() -> None:
+    with TemporaryDirectory() as output_dir:
+        args = Arguments(
+            model='mock',
+            api='embedding',
+            outputs_dir=output_dir,
+            no_timestamp=True,
+            visualizer='swanlab',
+            sla_auto_tune=True,
+            sla_params=[{'p99_ttft': '<=10ms'}],
+        )
+        with patch('evalscope.perf.main.init_visualizer') as init_visualizer, \
+                patch('evalscope.perf.main.threading') as threading, \
+                patch('evalscope.perf.main.configure_logging'):
+            with pytest.raises(ValueError, match='Metrics unavailable'):
+                run_perf_benchmark(args)
+
+        init_visualizer.assert_not_called()
+        threading.Thread.assert_not_called()
+
+
+def test_sla_auto_tune_validates_params_once_before_startup() -> None:
+    with TemporaryDirectory() as output_dir:
+        args = Arguments(
+            model='mock',
+            api='local',
+            outputs_dir=output_dir,
+            no_timestamp=True,
+            visualizer='swanlab',
+            sla_auto_tune=True,
+            sla_params=[{'avg_latency': '<=1s'}],
+            sla_lower_bound=1,
+            sla_upper_bound=1,
+            sla_num_runs=1,
+        )
+
+        def runner(run_args: Arguments, _output_path: str) -> dict:
+            assert init_visualizer.called
+            assert server_start.called
+            return {'run': _result(0.5)}
+
+        with patch('evalscope.perf.main.init_visualizer') as init_visualizer, \
+                patch('evalscope.perf.main.threading') as threading, \
+                patch('evalscope.perf.main.configure_logging'), \
+                patch('evalscope.perf.main.run_one_benchmark', side_effect=runner), \
+                patch('evalscope.perf.sla.sla_run.parse_sla_params', wraps=parse_sla_params) as parse_spy:
+            server_start = threading.Thread.return_value.start
+            result = run_perf_benchmark(args)
+
+        assert parse_spy.call_count == 1
+        init_visualizer.assert_called_once()
+        assert threading.Thread.call_args.kwargs['target'] is start_app
+        server_start.assert_called_once()
+        assert result.selections[0].selected_value == 1

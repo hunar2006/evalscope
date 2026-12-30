@@ -82,6 +82,19 @@ def _format_sla_value(metric: str, value: float) -> str:
     return format_perf_value(value, field_key) if field_key else f'{value:.4f}'
 
 
+def validate_sla_params(args: Arguments) -> List[Dict[str, SLACriterionBase]]:
+    """Parse and validate SLA criteria syntax and API compatibility."""
+    sla_params = parse_sla_params(args.sla_params)
+    if not sla_params:
+        raise ValueError('--sla-params is required for SLA auto-tuning')
+    if Metrics.is_input_only(args.api):
+        metric_names = {name for group in sla_params for name in group}
+        unsupported = metric_names - _EMBEDDING_RERANK_METRICS
+        if unsupported:
+            raise ValueError(f'Metrics unavailable for {args.api}: {", ".join(sorted(unsupported))}')
+    return sla_params
+
+
 def parse_sla_params(
     sla_params_str: Optional[Union[str, Dict[str, Any], List[Any]]],
 ) -> List[Dict[str, SLACriterionBase]]:
@@ -263,16 +276,11 @@ class SLAAutoTuner:
         self.lower_bound = args.sla_lower_bound
         self.fixed_parallel = args.sla_fixed_parallel if args.sla_fixed_parallel is not None else args.sla_upper_bound
 
-    def tune(self) -> SLAResult:
-        sla_params = parse_sla_params(self.args.sla_params)
-        if not sla_params:
-            raise ValueError('--sla-params is required for SLA auto-tuning')
+    def tune(self, sla_params: Optional[List[Dict[str, SLACriterionBase]]] = None) -> SLAResult:
+        if sla_params is None:
+            sla_params = validate_sla_params(self.args)
         self.criteria_groups = sla_params
         self.metric_names = {name for group in sla_params for name in group}
-        if Metrics.is_input_only(self.args.api):
-            unsupported = self.metric_names - _EMBEDDING_RERANK_METRICS
-            if unsupported:
-                raise ValueError(f'Metrics unavailable for {self.args.api}: {", ".join(sorted(unsupported))}')
         logger.info(f'Starting SLA Auto-tune for {self.sla_variable}')
         logger.info(f'SLA Range: [{self.lower_bound}, {self.upper_bound}]')
         logger.info(f'SLA Params: {self.args.sla_params}')
@@ -809,6 +817,10 @@ def format_sla_tables(result: SLAResult, tablefmt: str = 'pipe') -> str:
     return '\n\n'.join(sections)
 
 
-def run_sla_auto_tune(args: Arguments, runner: Callable[[Arguments, Optional[str]], Dict[str, Any]]) -> SLAResult:
+def run_sla_auto_tune(
+    args: Arguments,
+    runner: Callable[[Arguments, Optional[str]], Dict[str, Any]],
+    sla_params: Optional[List[Dict[str, SLACriterionBase]]] = None,
+) -> SLAResult:
     tuner = SLAAutoTuner(args, runner)
-    return tuner.tune()
+    return tuner.tune(sla_params)
